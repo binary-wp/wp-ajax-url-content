@@ -46,6 +46,16 @@ require_once WPAUC_PATH . 'includes/class-wpauc-assets.php';
 require_once WPAUC_PATH . 'includes/class-wpauc-frontend.php';
 
 /**
+ * Translations ship in `languages/`. Only strings the reader sees are there.
+ */
+add_action(
+	'init',
+	static function (): void {
+		load_plugin_textdomain( 'wp-ajax-url-content', false, dirname( plugin_basename( __FILE__ ) ) . '/languages' );
+	}
+);
+
+/**
  * Load whichever integrations apply to this site.
  *
  * Adapters are additive and independent: a site can run Astra with Kadence
