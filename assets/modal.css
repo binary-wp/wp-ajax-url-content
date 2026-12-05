@@ -196,3 +196,35 @@
 	width: var(--wpauc-close-size, 2.5rem);
 	height: var(--wpauc-close-size, 2.5rem);
 }
+
+/* ── Back to the modal this one was opened from ──────────────────────────────
+ *
+ * The close button's mirror: same row above the frame, left edge instead of
+ * right. Shown only for a modal opened from a modal (loader.js, syncBack()).
+ * A long title is cut to one line rather than pushing into the close button.
+ */
+.wpauc-modal__back {
+	position: absolute;
+	top: calc(-1 * var(--wpauc-close-size, 2.5rem));
+	left: 0;
+	z-index: 1;
+	max-width: calc(100% - var(--wpauc-close-size, 2.5rem) - 0.5rem);
+	height: var(--wpauc-close-size, 2.5rem);
+	padding: 0 1rem;
+	border: 0;
+	background: var( --wpauc-bg, #fff );
+	color: inherit;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.wpauc-modal__back-label {
+	display: block;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.wpauc-modal__back[hidden] {
+	display: none;
+}

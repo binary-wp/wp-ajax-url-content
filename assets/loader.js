@@ -17,6 +17,20 @@
 	var cache = {};
 	var returnFocusTo = null;
 
+	// Title of the post the modal shows now — what a modal opened FROM it
+	// names in its back control.
+	var shownTitle = '';
+
+	// The history entry we were last on, and its address. A link to a hash
+	// address lands on a fresh entry with no state, and this is the only way
+	// left to know what it was opened from.
+	var lastState = window.history.state;
+	var lastHref = window.location.href;
+
+	// Set while close() walks back through our entries, so the popstate that
+	// walk causes is not read as "the reader went back to a modal".
+	var closing = false;
+
 	if ( ! settings.endpoint ) {
 		return;
 	}
@@ -38,6 +52,101 @@
 
 	function isOpen( el ) {
 		return el.classList.contains( 'is-open' );
+	}
+
+	/**
+	 * How many of OUR entries sit above the page the reader came from.
+	 *
+	 * ⚠ AN ENTRY WITHOUT A DEPTH COUNTS AS ONE. Entries written before depth
+	 * existed are still in the back stack of any open tab after a deploy.
+	 *
+	 * @param {Object|null} state History state.
+	 * @return {number} 0 for a page entered with the hash already on it.
+	 */
+	function depthOf( state ) {
+		if ( ! state || ! state.wpauc ) {
+			return 0;
+		}
+
+		return 'number' === typeof state.depth ? state.depth : 1;
+	}
+
+	function remember() {
+		lastState = window.history.state;
+		lastHref = window.location.href;
+	}
+
+	/**
+	 * Decode a post title for use as text — the payload carries it as
+	 * WordPress renders it, entities and all (`&#8211;`).
+	 *
+	 * @param {string} title Title from the payload.
+	 * @return {string} Plain text.
+	 */
+	function plainTitle( title ) {
+		var box = document.createElement( 'textarea' );
+		box.innerHTML = title || '';
+		return box.value.trim();
+	}
+
+	/**
+	 * The back control: "Back to <the modal this one was opened from>".
+	 *
+	 * Created here rather than printed with the shell, so an author's own shell
+	 * gets it too. It is only ever SHOWN for a modal opened from a modal; going
+	 * back from the first one means closing it, and the close button says that.
+	 *
+	 * @param {Element} el Shell.
+	 * @return {Element|null} The control.
+	 */
+	function backControl( el ) {
+		var existing = el.querySelector( '[data-wpauc-back]' );
+
+		if ( existing ) {
+			return existing;
+		}
+
+		var frame = el.querySelector( '[role="dialog"]' );
+
+		if ( ! frame ) {
+			return null;
+		}
+
+		var button = document.createElement( 'button' );
+		button.type = 'button';
+		button.className = 'wpauc-modal__back';
+		button.setAttribute( 'data-wpauc-back', '' );
+		button.hidden = true;
+		button.appendChild( document.createElement( 'span' ) ).className = 'wpauc-modal__back-label';
+		frame.insertBefore( button, frame.firstChild );
+
+		return button;
+	}
+
+	/**
+	 * Show the back control exactly when the entry we are on was opened from
+	 * another modal — the history state says so and names it.
+	 *
+	 * @param {Element} el Shell.
+	 */
+	function syncBack( el ) {
+		var button = backControl( el );
+
+		if ( ! button ) {
+			return;
+		}
+
+		var state = window.history.state;
+		var title = state && state.wpauc && depthOf( state ) > 0 ? state.back : '';
+
+		if ( ! title || ! isOpen( el ) ) {
+			button.hidden = true;
+			return;
+		}
+
+		var label = ( ( settings.i18n && settings.i18n.back ) || 'Back to %s' ).replace( '%s', title );
+		button.querySelector( '.wpauc-modal__back-label' ).textContent = label;
+		button.hidden = false;
 	}
 
 	/**
@@ -112,8 +221,16 @@
 	 * directly at the detail URL.
 	 */
 	function restoreUrl() {
-		if ( window.history.state && window.history.state.wpauc ) {
-			window.history.back();
+		var depth = depthOf( window.history.state );
+
+		// ⚠ ALL THE WAY BACK, IN ONE MOVE. A modal opened from a modal pushes
+		// its own entry (so Back returns to the one before), and closing must
+		// not then step back through each of them in turn — after five FAQ
+		// answers the reader would press close five times. The cross leaves the
+		// modal, however deep the reader went.
+		if ( depth > 0 ) {
+			closing = true;
+			window.history.go( -depth );
 			return;
 		}
 
@@ -147,6 +264,8 @@
 		el.classList.remove( 'is-open' );
 		el.setAttribute( 'aria-hidden', 'true' );
 		el.hidden = true;
+		shownTitle = '';
+		syncBack( el );
 		document.documentElement.classList.remove( 'wpauc-modal-open' );
 
 		if ( returnFocusTo && returnFocusTo.focus ) {
@@ -193,14 +312,20 @@
 	function load( url, el, silent ) {
 		var target = body( el );
 
+		// Read BEFORE the content is replaced: it names the modal this one
+		// was opened from, and only while one is open.
+		var from = isOpen( el ) ? shownTitle : '';
+
 		if ( cache[ url ] ) {
 			target.innerHTML = cache[ url ].html;
 			applyAssets( cache[ url ].assets );
 			open( el );
+			shownTitle = plainTitle( cache[ url ].title );
 			announce( target, cache[ url ].url || url );
 			if ( ! silent ) {
-				push( cache[ url ].url || url );
+				push( cache[ url ].url || url, from );
 			}
+			syncBack( el );
 			return;
 		}
 
@@ -248,11 +373,13 @@
 					overlay.scrollTop = 0;
 				}
 
+				shownTitle = plainTitle( data.title );
 				announce( target, data.url || url );
 
 				if ( ! silent ) {
-					push( data.url || url );
+					push( data.url || url, from );
 				}
+				syncBack( el );
 			} )
 			.catch( function () {
 				target.removeAttribute( 'aria-busy' );
@@ -276,12 +403,13 @@
 	 * — otherwise the address bar keeps claiming to be on the detail page after
 	 * the modal is gone.
 	 *
-	 * ⚠ Opening a SECOND modal while one is open REPLACES rather than pushes.
-	 * Pushing would bury the page the reader came from one entry deeper per
-	 * question opened, so closing after browsing five FAQs would step back
-	 * through five detail URLs instead of returning to the list. The earlier
-	 * version bailed out entirely in this case, which left the address bar
-	 * showing the first question while the modal showed the second.
+	 * ⚠ Opening a SECOND modal while one is open PUSHES, one entry deeper.
+	 * It used to REPLACE, so that closing after five FAQ answers would not
+	 * step back through five detail URLs — and the price was that Back from a
+	 * speaker opened from a workshop left the site's modal entirely instead of
+	 * returning to the workshop. The depth now rides in the state, and closing
+	 * jumps back over all of it at once (`restoreUrl()`), so both hold: Back
+	 * goes one modal back, the cross goes back to the page.
 	 */
 	/**
 	 * The address for an open modal: the page you are ON, plus the post in the
@@ -364,7 +492,11 @@
 		return window.location.origin + '/' + hash.replace( /^\//, '' );
 	}
 
-	function push( url ) {
+	/**
+	 * @param {string} url  Permalink now shown.
+	 * @param {string} from Title of the modal it was opened from, '' if none.
+	 */
+	function push( url, from ) {
 		if ( ! url || false === settings.deepLink ) {
 			return;
 		}
@@ -379,20 +511,32 @@
 		// from it, and `load()` wants a permalink to fetch, not an address.
 		var current = window.history.state;
 
+		// The same post again (a second click on its own link) is not a step.
+		if ( current && current.wpauc === url ) {
+			return;
+		}
+
 		if ( current && current.wpauc ) {
-			window.history.replaceState(
-				{ wpauc: url, from: current.from },
+			window.history.pushState(
+				{
+					wpauc: url,
+					from: current.from,
+					depth: depthOf( current ) + 1,
+					back: from,
+				},
 				'',
 				address
 			);
+			remember();
 			return;
 		}
 
 		window.history.pushState(
-			{ wpauc: url, from: window.location.href },
+			{ wpauc: url, from: window.location.href, depth: 1 },
 			'',
 			address
 		);
+		remember();
 	}
 
 	// ⚠ CAPTURE, NOT BUBBLE — the third argument is load-bearing. A host page
@@ -421,6 +565,12 @@
 			// a trigger. The overlay IS a close control, and it wraps the frame
 			// — so it only counts when the click landed on the overlay itself,
 			// never when it bubbled up from the content.
+			if ( event.target.closest( 'button[data-wpauc-back]' ) ) {
+				event.preventDefault();
+				window.history.back();
+				return;
+			}
+
 			var closer = event.target.closest( 'button[data-wpauc-close]' ) ||
 				( event.target.hasAttribute && event.target.hasAttribute( 'data-wpauc-close' )
 					? event.target
@@ -471,14 +621,66 @@
 
 	window.addEventListener( 'popstate', function ( event ) {
 		var el = shell();
+		var previous = lastState;
+		var previousHref = lastHref;
+
+		remember();
 
 		if ( ! el ) {
+			return;
+		}
+
+		// The walk back that closing started has landed. The modal is already
+		// shut; a page entered with the hash on it keeps that entry, so the hash
+		// is dropped in place, exactly as closing it at depth 0 does.
+		if ( closing ) {
+			closing = false;
+			close( el );
+
+			if ( fromHashUrl() ) {
+				window.history.replaceState( null, '', window.location.pathname + window.location.search );
+				remember();
+			}
 			return;
 		}
 
 		// Stepping BACK onto a modal state re-opens it; stepping off one closes.
 		if ( event.state && event.state.wpauc ) {
 			load( event.state.wpauc, el, true );
+			syncBack( el );
+			return;
+		}
+
+		// ⚠ A LINK TO A HASH ADDRESS IS A HISTORY MOVE TOO, and it carries no
+		// state. Content links are written the old site's way —
+		// `/#workshop/dolu-z-kopce/` in a speaker's bio — and on the page that
+		// already shows the modal, following one is a same-document navigation:
+		// no reload, so `restoreFromHash()` never runs, and the browser reports
+		// it here with `state === null`. Read as "stepped off a modal" it CLOSED
+		// the window and left the address pointing at a post nobody opened.
+		// The hash is the request, exactly as on a reload. `silent` — the
+		// browser has already written the entry.
+		var url = fromHashUrl();
+
+		if ( url ) {
+			// The browser wrote the entry without state. Give it one, so Back
+			// and the back control return to the modal it was opened from and
+			// closing knows how far back the page is.
+			var nested = isOpen( el ) && previous && previous.wpauc;
+
+			window.history.replaceState(
+				{
+					wpauc: url,
+					from: nested ? previous.from : previousHref,
+					depth: nested ? depthOf( previous ) + 1 : 1,
+					back: nested ? shownTitle : '',
+				},
+				'',
+				window.location.href
+			);
+			remember();
+			load( url, el, true );
+			syncBack( el );
 			return;
 		}
 
@@ -499,9 +701,27 @@
 		var url = fromHashUrl();
 		var el = url && shell();
 
-		if ( el ) {
-			load( url, el, true );
+		if ( ! el ) {
+			return;
 		}
+
+		// ⚠ A RELOAD KEEPS THE STATE. Reloaded three modals deep, the entries
+		// below are still in the back stack, so the state is left as it is and
+		// Back, the back control and the close button all keep working. Only a
+		// page entered with the hash and nothing of ours under it is marked as
+		// depth 0 — closing it drops the hash instead of leaving the site.
+		var state = window.history.state;
+
+		if ( ! state || ! state.wpauc || state.wpauc !== url ) {
+			window.history.replaceState(
+				{ wpauc: url, from: window.location.pathname + window.location.search, depth: 0 },
+				'',
+				window.location.href
+			);
+			remember();
+		}
+
+		load( url, el, true );
 	}
 
 	// The shell prints in the footer, so on a slow document this file can run

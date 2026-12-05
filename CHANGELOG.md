@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 and never written down; their history is in `git log`, and reconstructing
 version numbers for them after the fact would invent a precision that did not exist.
 
+## [0.5.1] - 2026-12-04
+
+### Back returns to the previous modal
+
+- A modal opened from a modal pushes its own history entry, so Back (or the
+  swipe) returns to the one before. Close, Esc and the overlay still leave all
+  of them in one move.
+- A back control ("Back to <title>") mirrors the close button, shown only for a
+  modal opened from a modal. Czech translation in `languages/`.
+- Version bumped so browsers holding `modal.css?ver=0.5.0` (long cache) fetch the
+  new CSS together with the new loader.
+
 ## [0.5.0] - 2026-09-15
 
 ### A reload no longer loses the modal, or the page under it

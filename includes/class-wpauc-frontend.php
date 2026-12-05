@@ -106,6 +106,8 @@ class WPAUC_Frontend {
 				'i18n'     => array(
 					'close' => __( 'Close', 'wp-ajax-url-content' ),
 					'error' => __( 'Could not load that content.', 'wp-ajax-url-content' ),
+					/* translators: %s: title of the modal the current one was opened from. */
+					'back'  => __( 'Back to %s', 'wp-ajax-url-content' ),
 				),
 			)
 		);
